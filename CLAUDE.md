@@ -10,6 +10,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `game3d/` contains a separate Babylon.js / TypeScript / Vite game. The player stays at a fixed station and can rotate yaw/pitch and shoot, with no walking controls. Run `npm ci`, `npm test`, and `npm run build` from that directory. The build type-checks and replaces the adjacent committed `3d/` directory for GitHub Pages; commit rebuilt assets with source edits. Refer to `game3d/README.md` for architecture and controls. Existing guidance below applies to the original 2D game.
 
+## Native iPhone app
+
+`ios/` contains a separate Xcode project: a Swift port of the original 2D game, with SpriteKit drawing the battlefield and SwiftUI providing the HUD, shop and menus. It has no dependencies and no asset files apart from the app icon. All rules live in `ios/NightSiege/Game/GameModel.swift`, which imports only Foundation and keeps this file's conventions: refinery at the origin with y growing down, speeds in pixels per 60fps frame multiplied by `dt * 60`, and the 0.033s delta clamp. `GameScene.swift` only draws from the model and flips y when placing nodes. When a 2D rule or number changes in `index.html`, mirror it in `GameModel.swift`. There are no automated tests for the app; build and run it from Xcode (iOS 17+). Refer to `ios/README.md`.
+
 ## Running
 
 ```bash
