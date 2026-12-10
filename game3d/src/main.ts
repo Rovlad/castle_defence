@@ -7,6 +7,7 @@ import { Siege, DIFFICULTIES, UPGRADE_COSTS, ENCOUNTERS, DRONE_ROLES, roleBriefi
 import { GameAudio } from './audio';
 import { Radar } from './radar';
 import { AimSmoother, TurretRoller, DoubleTap } from './controls';
+import { MotionAim, MotionAccess } from './motion';
 import { targetFeedback } from './feedback';
 import { loadDifficultyPreferences, type BestScore } from './preferences';
 
@@ -17,6 +18,27 @@ const radar = new Radar(radarCanvas);
 const touchAim = new AimSmoother();
 const doubleTap=new DoubleTap();
 const turretRoller=new TurretRoller();
+const motionAim=new MotionAim();
+let motionFocused=true;
+const orientationAPI=(window as Window & {DeviceOrientationEvent?:{requestPermission?:()=>Promise<string>}}).DeviceOrientationEvent;
+const motionAccess=new MotionAccess({
+    secure:window.isSecureContext,
+    supported:!!orientationAPI,
+    requestPermission:orientationAPI?.requestPermission?()=>orientationAPI.requestPermission!():undefined,
+    listen:listener=>{
+        window.addEventListener('deviceorientation',listener);
+        return ()=>window.removeEventListener('deviceorientation',listener);
+    }
+},sample=>{
+    if(blocked()||!motionFocused){motionAim.reset();return;}
+    motionAim.sample(sample,performance.now());
+},message=>{
+    motionAim.reset();
+    el('motionStatus').textContent=message;
+    el('motionBtn').textContent=motionAccess.pending?'Cancel motion access':motionAccess.enabled?'Disable motion aiming':'Enable motion aiming';
+    el('motionBtn').setAttribute('aria-pressed',String(motionAccess.enabled));
+    el('recenterBtn').hidden=!motionAccess.enabled;
+});
 let wheelPointer:number|null=null;
 let aimAssist = matchMedia('(pointer:coarse)').matches;
 const pauseDialog = el<HTMLDialogElement>('pauseDialog');
@@ -65,7 +87,7 @@ el<HTMLInputElement>('sensitivity').value=String(sensitivity);
 el<HTMLInputElement>('aimAssist').checked=aimAssist;
 function formatTime(seconds:number){const n=Math.floor(seconds);return `${Math.floor(n/60)}:${String(n%60).padStart(2,'0')}`;}
 function toast(message:string){el('toast').textContent=message;toastUntil=performance.now()+2200;}
-function clearInput(){Object.keys(held).forEach(key=>held[key as keyof typeof held]=false);drag=null;touchAim.clear();doubleTap.reset();turretRoller.reset();wheelPointer=null;}
+function clearInput(){motionAim.reset();Object.keys(held).forEach(key=>held[key as keyof typeof held]=false);drag=null;touchAim.clear();doubleTap.reset();turretRoller.reset();wheelPointer=null;}
 function blocked(){return document.hidden||settings.open||game.paused||game.phase!=='combat';}
 function soundStatus(){
     el('soundBtn').textContent=audio.muted?'Sound off':'Sound on';
@@ -106,6 +128,7 @@ function updateHud(){
     el('wave').textContent=intro?'Practice':String(game.wave);el('health').textContent=`${game.health} / 3`;
     el('ammo').textContent=`${game.capacity-game.bullets.length} / ${game.capacity}`;
     el('gunStatus').textContent=game.bullets.length>=game.capacity?'IN FLIGHT':game.cooldown>0?'CYCLING':'READY';
+    el<HTMLButtonElement>('recenterBtn').disabled=blocked();
     const jamBtn=el<HTMLButtonElement>('jamBtn');jamBtn.hidden=!game.jammerOwned;
     jamBtn.disabled=blocked()||game.jamCooldown>0;
     jamBtn.textContent=game.jamRemaining>0?`JAM · ${Math.ceil(game.jamRemaining)}s ACTIVE`:game.jamCooldown>0?`JAM · ${Math.ceil(game.jamCooldown)}s`:'JAM · READY';
@@ -250,6 +273,16 @@ function loadDifficulty(){
 }
 try{const saved=localStorage.getItem('night-siege-3d-difficulty');if(saved&&saved in DIFFICULTIES)difficultySelect.value=saved;}catch{}
 difficultySelect.addEventListener('change',loadDifficulty);loadDifficulty();
+el('motionBtn').addEventListener('click',()=>{
+    if(motionAccess.enabled||motionAccess.pending)motionAccess.stop();
+    else void motionAccess.enable();
+});
+el('recenterBtn').addEventListener('click',()=>{
+    if(blocked())return;
+    clearInput();game.aim(0,-game.pitch);
+    toast('Recentered. Hold the phone toward your forward direction.');
+    canvas.focus();
+});
 function openSettings(){clearInput();settings.showModal();soundStatus();}
 el('settingsBtn').addEventListener('click',openSettings);el('startSettingsBtn').addEventListener('click',openSettings);
 el('closeSettingsBtn').addEventListener('click',()=>{settings.close();canvas.focus();});
@@ -334,7 +367,11 @@ window.addEventListener('keydown',event=>{
     if(event.code==='Space'){event.preventDefault();held.fire=true;if(!event.repeat)shoot();}
 });
 window.addEventListener('keyup',event=>{if(keyMap[event.code])held[keyMap[event.code]]=false;if(event.code==='Space'){held.fire=false;if(event.target===el('fireBtn'))event.preventDefault();}});
-window.addEventListener('blur',clearInput);
+window.addEventListener('blur',()=>{motionFocused=false;clearInput();});
+window.addEventListener('focus',()=>{motionFocused=true;clearInput();});
+window.addEventListener('pagehide',()=>motionAccess.stop());
+window.screen.orientation?.addEventListener('change',clearInput);
+window.addEventListener('orientationchange',clearInput);
 document.addEventListener('visibilitychange',()=>{clearInput();lastTime=performance.now();if(document.hidden)audio.suspend();else if(!game.paused)void audio.unlock();});
 window.addEventListener('resize',()=>{clearInput();arena?.engine.resize();radar.resize();});
 soundStatus();showBest();updateHud();
@@ -347,6 +384,7 @@ try{
         if(!document.hidden&&!settings.open&&!game.paused){
             if(game.phase==='combat'){
                 const smooth=touchAim.take(dt);game.aim(smooth.x,smooth.y);
+                if(motionAccess.enabled&&motionFocused){const motion=motionAim.take(dt);game.aim(motion.x,motion.y);}
                 game.aim(((held.right?1:0)-(held.left?1:0))*game.turnSpeed*dt,((held.down?1:0)-(held.up?1:0))*game.turnSpeed*.45*dt);
                 if(aimAssist&&(drag||held.fire))game.assistAim(dt);
                 game.tick(dt);if(intro){intro.update();updateIntro();}if(held.fire&&game.cooldown===0)shoot();consumeEvents();

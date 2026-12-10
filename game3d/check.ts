@@ -369,3 +369,57 @@ for(const kind of ['repair','shield','decoy'] as const){
 }
 console.log('PASS: support unlocks/spawning, repair cooldown/cap/range/pause/removal, shield depletion/recharge/range/removal and radar-only decoys.');
 }
+
+// Motion uses the phone's viewing direction, not Euler alpha or screen orientation.
+const {MotionAim,MotionAccess,phoneAim}=await import('./src/motion.ts');
+const near=(a:number,b:number)=>Math.abs(a-b)<1e-6;
+const upright=(alpha=0,beta=90)=>({alpha,beta,gamma:0});
+assert(near(phoneAim(upright())!.yaw,0),'Upright phone faces forward');
+for(const pose of [{alpha:90,beta:0,gamma:-90},{alpha:270,beta:0,gamma:90}]){
+    const aim=phoneAim(pose)!;
+    assert(near(aim.yaw,0)&&near(aim.pitch,0),'Both landscape grips preserve forward aim');
+    const right=phoneAim({...pose,alpha:pose.alpha-30})!;
+    assert(near(right.yaw,Math.PI/6),'Landscape body turn rotates right');
+}
+assert(near(phoneAim(upright(330))!.yaw,Math.PI/6),'Portrait body turn rotates right');
+assert(near(phoneAim(upright(0,110))!.pitch,-Math.PI/9),'Tilting up raises the gun');
+assert(near(phoneAim({alpha:90,beta:0,gamma:-60})!.pitch,Math.PI/6),'Landscape tilt down lowers the gun');
+for(const pose of [{alpha:null,beta:90,gamma:0},{alpha:NaN,beta:90,gamma:0},{alpha:0,beta:0,gamma:0}])assert(phoneAim(pose)===null,'Invalid or vertical readings cannot steer');
+const motion=new MotionAim();
+motion.sample(upright(1),0);assert(near(motion.take(1).x,0),'First reading calibrates without a jump');
+motion.sample(upright(359),16);
+const firstMotion=motion.take(.016);
+assert(firstMotion.x>0&&firstMotion.x<2*Math.PI/180,'Wraparound takes the short path with smoothing');
+assert(near(firstMotion.x+motion.take(2).x,2*Math.PI/180),'Smoothing preserves one-to-one motion');
+motion.reset();motion.sample(upright(),0);
+let rotation=0;
+for(let i=1;i<=36;i++){motion.sample(upright((360-i*10)%360),i*16);rotation+=motion.take(.016).x;}
+rotation+=motion.take(2).x;assert(near(rotation,2*Math.PI),'A complete body turn rotates a full 360 degrees');
+motion.reset();motion.sample(upright(200),0);assert(near(motion.take(1).x,0),'Recenter/pause clears queued movement and recalibrates');
+motion.sample(upright(100),1000);assert(near(motion.take(1).x,0),'Sensor interruption cannot jump on resume');
+motion.sample({alpha:null,beta:null,gamma:null},1010);motion.sample(upright(50),1020);
+assert(near(motion.take(1).x,0),'Invalid reading clears the baseline');
+type MotionListener=(sample:{alpha:number|null;beta:number|null;gamma:number|null})=>void;
+let listener:MotionListener|null=null;
+let received=0,removed=0,status='';
+const source={secure:true,supported:true,listen:(fn:MotionListener)=>{listener=fn;return ()=>{removed++;listener=null;};}};
+const access=new MotionAccess(source,()=>received++,message=>status=message);
+await access.enable();assert(access.enabled&&listener,'Permission-free platforms subscribe after a tap');
+(listener as unknown as MotionListener)(upright());
+assert(received===1&&status.includes('on.'),'Usable data activates motion status');
+access.stop();assert(!access.enabled&&removed===1&&listener===null,'Disabling removes the sensor listener');
+for(const permission of ['denied','error']){
+    const denied=new MotionAccess({...source,requestPermission:async()=>{if(permission==='error')throw Error('denied');return permission;}},()=>{},message=>status=message);
+    await denied.enable();assert(!denied.enabled&&!denied.pending&&listener===null,'Denied or rejected permission leaves touch fallback');
+}
+const granted=new MotionAccess({...source,requestPermission:async()=>'granted'},()=>{},()=>{});
+await granted.enable();assert(granted.enabled,'iPhone permission grant enables motion');granted.stop();
+let grant:(value:string)=>void=()=>{};
+const cancelled=new MotionAccess({...source,requestPermission:()=>new Promise<string>(resolve=>{grant=resolve;})},()=>{},()=>{});
+const enabling=cancelled.enable();assert(cancelled.pending,'Permission request is pending');cancelled.stop();grant('granted');await enabling;
+assert(!cancelled.enabled&&listener===null,'Late permission grant after cancellation cannot enable sensors');
+for(const flags of [{secure:false,supported:true},{secure:true,supported:false}]){
+    const unavailable=new MotionAccess({...source,...flags},()=>{},()=>{});await unavailable.enable();
+    assert(!unavailable.enabled&&listener===null,'Unsupported and insecure browsers retain touch controls');
+}
+console.log('PASS: phone aiming in portrait/landscape, tilt, 360-degree wrap, smoothing, recalibration, permission grants/denials/cancellation and sensor cleanup.');
