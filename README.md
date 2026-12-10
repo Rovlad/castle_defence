@@ -4,6 +4,8 @@ A night-defence browser game with a searchlight, finite waves and upgrades. The 
 
 A separate **[Night Siege 3D](https://rovlad.github.io/castle_defence/3d/)** adds a fixed first-person turret: rotate your gun and searchlight, aim up/down and shoot approaching enemies. Desktop and touch controls, finite waves, upgrades and sound settings are included. The player cannot walk. See [game3d/README.md](game3d/README.md) for source/build instructions; `3d/` is the committed GitHub Pages build.
 
+A native **iPhone version of the 2D game** (Swift, SpriteKit and SwiftUI) lives in `ios/`. It ports the same rules and numbers; open `ios/NightSiege.xcodeproj` in Xcode. See [ios/README.md](ios/README.md).
+
 ## Play
 
 Open index.html in a browser, or run `python3 -m http.server 8000` and visit http://localhost:8000.
